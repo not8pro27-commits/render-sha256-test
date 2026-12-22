@@ -17,25 +17,46 @@ const PAGE = `<!doctype html>
 <h1>Тест одного серверного запиту</h1>
 <p>Один POST-запит обчислює 450&nbsp;000 SHA-256 хешів на сервері Render.</p>
 <button id="run">Запустити один запит</button>
+<button id="run10">Запустити 10 одночасних запитів</button>
 <pre id="result">Готово</pre>
 <script>
-document.querySelector("#run").addEventListener("click", async () => {
+async function runRequests(count) {
   const output = document.querySelector("#result");
+  const buttons = [...document.querySelectorAll("button")];
+  buttons.forEach(button => { button.disabled = true; });
   const start = performance.now();
-  output.textContent = "Обчислюю…";
+  output.textContent = "Виконую " + count + " запит(ів)…";
   try {
-    const response = await fetch("/run", { method: "POST" });
-    const text = await response.text();
-    if (!response.ok) {
-      output.textContent = JSON.stringify({ ok: false, status: response.status, error: text.slice(0, 400) }, null, 2);
-      return;
-    }
-    const data = JSON.parse(text);
-    output.textContent = JSON.stringify({ ok: true, ...data, clientWallMs: Math.round(performance.now() - start) }, null, 2);
+    const results = await Promise.all(Array.from({ length: count }, async () => {
+      try {
+        const response = await fetch("/run", { method: "POST" });
+        const text = await response.text();
+        if (!response.ok) return { ok: false, status: response.status, error: text.slice(0, 240) };
+        return { ok: true, data: JSON.parse(text) };
+      } catch (error) {
+        return { ok: false, error: String(error) };
+      }
+    }));
+    const clientWallMs = Math.round(performance.now() - start);
+    const succeeded = results.filter(result => result.ok);
+    const totalHashes = succeeded.reduce((sum, result) => sum + result.data.hashes, 0);
+    output.textContent = JSON.stringify({
+      requests: count,
+      successful: succeeded.length,
+      errors: count - succeeded.length,
+      clientWallMs,
+      successfulHashesPerSecond: Math.round(totalHashes / (clientWallMs / 1000)),
+      perRequest: succeeded.map(result => ({ wallMs: result.data.wallMs, cpuMs: result.data.cpuMs })),
+      sampleErrors: results.filter(result => !result.ok).slice(0, 3).map(result => result.error)
+    }, null, 2);
   } catch (error) {
     output.textContent = JSON.stringify({ ok: false, error: String(error) }, null, 2);
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
   }
-});
+}
+document.querySelector("#run").addEventListener("click", () => runRequests(1));
+document.querySelector("#run10").addEventListener("click", () => runRequests(10));
 </script>
 </html>`;
 
